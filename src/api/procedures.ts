@@ -1,17 +1,11 @@
 import { db } from "@/api/db";
 import { env } from "@/lib/env";
-import { getAuth } from "@adaptive-ai/sdk/server";
 
 // Helper: get current date string in Asia/Shanghai timezone (YYYY-MM-DD)
 function getTodayDateString(): string {
   return new Date().toLocaleDateString("en-CA", {
     timeZone: "Asia/Shanghai",
   });
-}
-
-// Helper: get current time in Asia/Shanghai
-function getNowInShanghai(): Date {
-  return new Date();
 }
 
 // Health check
@@ -26,159 +20,110 @@ export async function health() {
   };
 }
 
-// Get today's check-in record for current user
-export async function getTodayRecord() {
-  const auth = await getAuth();
-  if (!auth?.userId) throw new Error("Unauthorized");
-
-  const today = getTodayDateString();
-
-  const record = await db.checkInRecord.findUnique({
-    where: {
-      userId_date: {
-        userId: auth.userId,
-        date: today,
-      },
-    },
+// Ensure anonymous user exists by deviceId
+async function ensureAnonUser(deviceId: string, name: string) {
+  return await db.user.upsert({
+    where: { id: deviceId },
+    update: { name },
+    create: { id: deviceId, name },
   });
+}
 
-  return record;
+// Get today's check-in record for device
+export async function getTodayRecord(deviceId: string) {
+  if (!deviceId) throw new Error("缺少设备ID");
+  const today = getTodayDateString();
+  return await db.checkInRecord.findUnique({
+    where: { userId_date: { userId: deviceId, date: today } },
+  });
 }
 
 // Clock in (上班打卡)
-export async function checkIn() {
-  const auth = await getAuth();
-  if (!auth?.userId) throw new Error("Unauthorized");
+export async function checkIn(deviceId: string, name: string) {
+  if (!deviceId) throw new Error("缺少设备ID");
+  if (!name) throw new Error("请先输入姓名");
 
-  // Ensure user exists in db
-  await db.user.upsert({
-    where: { id: auth.userId },
-    update: {},
-    create: { id: auth.userId },
-  });
+  await ensureAnonUser(deviceId, name);
 
   const today = getTodayDateString();
-  const now = getNowInShanghai();
+  const now = new Date();
 
-  // Check if already clocked in today
   const existing = await db.checkInRecord.findUnique({
-    where: {
-      userId_date: {
-        userId: auth.userId,
-        date: today,
-      },
-    },
+    where: { userId_date: { userId: deviceId, date: today } },
   });
 
-  if (existing) {
-    throw new Error("今天已经打过上班卡了");
-  }
+  if (existing) throw new Error("今天已经打过上班卡了");
 
-  const record = await db.checkInRecord.create({
-    data: {
-      userId: auth.userId,
-      date: today,
-      checkInTime: now,
-    },
+  return await db.checkInRecord.create({
+    data: { userId: deviceId, date: today, checkInTime: now },
   });
-
-  return record;
 }
 
 // Clock out (下班打卡)
-export async function checkOut() {
-  const auth = await getAuth();
-  if (!auth?.userId) throw new Error("Unauthorized");
+export async function checkOut(deviceId: string) {
+  if (!deviceId) throw new Error("缺少设备ID");
 
   const today = getTodayDateString();
-  const now = getNowInShanghai();
+  const now = new Date();
 
-  // Check if clocked in today
   const existing = await db.checkInRecord.findUnique({
-    where: {
-      userId_date: {
-        userId: auth.userId,
-        date: today,
-      },
-    },
+    where: { userId_date: { userId: deviceId, date: today } },
   });
 
-  if (!existing) {
-    throw new Error("今天还没有打上班卡");
-  }
+  if (!existing) throw new Error("今天还没有打上班卡");
+  if (existing.checkOutTime) throw new Error("今天已经打过下班卡了");
 
-  if (existing.checkOutTime) {
-    throw new Error("今天已经打过下班卡了");
-  }
-
-  // Calculate work hours
   const workHours =
     (now.getTime() - existing.checkInTime.getTime()) / (1000 * 60 * 60);
 
-  const record = await db.checkInRecord.update({
+  return await db.checkInRecord.update({
     where: { id: existing.id },
     data: {
       checkOutTime: now,
       workHours: Math.round(workHours * 100) / 100,
     },
   });
-
-  return record;
 }
 
-// Get recent records (default 30)
-export async function getRecentRecords(limit?: number) {
-  const auth = await getAuth();
-  if (!auth?.userId) throw new Error("Unauthorized");
-
-  const records = await db.checkInRecord.findMany({
-    where: { userId: auth.userId },
+// Get recent records
+export async function getRecentRecords(deviceId: string, limit?: number) {
+  if (!deviceId) throw new Error("缺少设备ID");
+  return await db.checkInRecord.findMany({
+    where: { userId: deviceId },
     orderBy: { date: "desc" },
-    take: limit ?? 30,
+    take: limit ?? 20,
   });
-
-  return records;
 }
 
 // Get monthly statistics
-export async function getMonthlyStats(year: number, month: number) {
-  const auth = await getAuth();
-  if (!auth?.userId) throw new Error("Unauthorized");
+export async function getMonthlyStats(
+  deviceId: string,
+  year: number,
+  month: number,
+) {
+  if (!deviceId) throw new Error("缺少设备ID");
 
-  // Build date range strings for the month
   const monthStr = String(month).padStart(2, "0");
   const startDate = `${year}-${monthStr}-01`;
-
-  // Last day of the month
   const lastDay = new Date(year, month, 0).getDate();
   const endDate = `${year}-${monthStr}-${String(lastDay).padStart(2, "0")}`;
 
   const records = await db.checkInRecord.findMany({
     where: {
-      userId: auth.userId,
-      date: {
-        gte: startDate,
-        lte: endDate,
-      },
+      userId: deviceId,
+      date: { gte: startDate, lte: endDate },
     },
     orderBy: { date: "asc" },
   });
 
-  // Count attendance days (days with check-in)
   const attendanceDays = records.length;
-
-  // Total work hours (only completed records)
   const completedRecords = records.filter((r) => r.workHours !== null);
   const totalWorkHours = completedRecords.reduce(
     (sum, r) => sum + (r.workHours ?? 0),
     0,
   );
-
-  // Average hours per day
   const avgWorkHours =
     completedRecords.length > 0 ? totalWorkHours / completedRecords.length : 0;
-
-  // Abnormal days: worked but less than 8 hours
   const shortDays = completedRecords.filter(
     (r) => (r.workHours ?? 0) < 8,
   ).length;

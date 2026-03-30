@@ -6,7 +6,7 @@ export declare function health(): Promise<{
 	db: string;
 	env: "development" | "production";
 }>;
-export declare function getTodayRecord(): Promise<{
+export declare function getTodayRecord(deviceId: string): Promise<{
 	id: string;
 	userId: string;
 	date: string;
@@ -16,7 +16,7 @@ export declare function getTodayRecord(): Promise<{
 	createdAt: Date;
 	updatedAt: Date;
 } | null>;
-export declare function checkIn(): Promise<{
+export declare function checkIn(deviceId: string, name: string): Promise<{
 	id: string;
 	userId: string;
 	date: string;
@@ -26,7 +26,7 @@ export declare function checkIn(): Promise<{
 	createdAt: Date;
 	updatedAt: Date;
 }>;
-export declare function checkOut(): Promise<{
+export declare function checkOut(deviceId: string): Promise<{
 	id: string;
 	userId: string;
 	date: string;
@@ -36,7 +36,7 @@ export declare function checkOut(): Promise<{
 	createdAt: Date;
 	updatedAt: Date;
 }>;
-export declare function getRecentRecords(limit?: number): Promise<{
+export declare function getRecentRecords(deviceId: string, limit?: number): Promise<{
 	id: string;
 	userId: string;
 	date: string;
@@ -46,7 +46,7 @@ export declare function getRecentRecords(limit?: number): Promise<{
 	createdAt: Date;
 	updatedAt: Date;
 }[]>;
-export declare function getMonthlyStats(year: number, month: number): Promise<{
+export declare function getMonthlyStats(deviceId: string, year: number, month: number): Promise<{
 	year: number;
 	month: number;
 	attendanceDays: number;
